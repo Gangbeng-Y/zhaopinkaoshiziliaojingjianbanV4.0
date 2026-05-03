@@ -3,35 +3,46 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
-
-EXAM_SUFFIX = "真题试卷解析版"
-HOT_SUFFIX = "时事热点押题资料"
-EXAM_TITLE_FONT = "方正小标宋_GBK"
-EXAM_BODY_FONT = "方正仿宋_GB18030"
-HOT_TITLE_FONT = "方正小标宋简体"
-HOT_BODY_FONT = "方正仿宋_GB18030"
-EXAM_SECTION_TYPES = (
-    "单选题",
-    "多选题",
-    "不定项选择题",
-    "判断题",
-    "填空题",
-    "选择题",
-    "简答题",
-    "论述题",
-    "案例分析题",
-    "应用题",
-    "公文写作",
-    "作文题",
+sys.path.insert(0, str(Path(__file__).parent))
+from _common import (
+    EXAM_BODY_FONT,
+    EXAM_SECTION_TYPES,
+    EXAM_SUFFIX,
+    EXAM_TITLE_FONT,
+    HOT_BODY_FONT,
+    HOT_SUFFIX,
+    HOT_TITLE_FONT,
+    clean_markdown,
+    project_root,
+    safe_filename,
+    set_run_font,
+    set_style_font,
 )
 
+try:
+    from rich.console import Console
+    from rich.markup import escape
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-def project_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    console = Console()
+    _RICH = True
+except ImportError:
+    _RICH = False
+    console = None  # type: ignore[assignment]
 
+
+def _echo(plain: str, rich_markup: str | None = None) -> None:
+    if _RICH:
+        console.print(rich_markup if rich_markup is not None else plain)
+    else:
+        print(plain)
+
+
+# ── Manifest helpers ───────────────────────────────────────────────────────────
 
 def load_manifest(root: Path, manifest_path: str | None) -> dict[str, Any]:
     path = Path(manifest_path) if manifest_path else root / "batch_work" / "latest_manifest.json"
@@ -40,18 +51,10 @@ def load_manifest(root: Path, manifest_path: str | None) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def safe_filename(value: str) -> str:
-    value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", value).strip()
-    value = re.sub(r"\s+", "", value)
-    return value or "未命名学校"
-
-
 def output_name(task: dict[str, Any], suffix: str) -> str:
     school = safe_filename(str(task.get("school_name") or task.get("original_image_stem") or "未命名学校"))
     year = safe_filename(str(task.get("exam_year") or ""))
-    if year:
-        return f"{school}-{year}-{suffix}.docx"
-    return f"{school}-{suffix}.docx"
+    return f"{school}-{year}-{suffix}.docx" if year else f"{school}-{suffix}.docx"
 
 
 def document_title(task: dict[str, Any], doc_key: str) -> str:
@@ -63,45 +66,7 @@ def document_title(task: dict[str, Any], doc_key: str) -> str:
     return f"2026年{school}{position}招聘笔试主观题热点押题"
 
 
-def clean_markdown(text: str) -> str:
-    text = text.strip().lstrip("\ufeff")
-    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-    text = re.sub(r"__(.+?)__", r"\1", text)
-    text = text.replace("*", "")
-    return text.strip()
-
-
-def set_rfonts(rpr: Any, font_name: str) -> None:
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    rfonts = rpr.find(qn("w:rFonts"))
-    if rfonts is None:
-        rfonts = OxmlElement("w:rFonts")
-        rpr.insert(0, rfonts)
-    for key in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
-        rfonts.set(qn(key), font_name)
-
-
-def set_run_font(run: Any, font_name: str, size_pt: int, bold: bool | None = None) -> None:
-    from docx.shared import Pt
-
-    run.font.name = font_name
-    run.font.size = Pt(size_pt)
-    if bold is not None:
-        run.font.bold = bold
-    set_rfonts(run._element.get_or_add_rPr(), font_name)
-
-
-def set_style_font(style: Any, font_name: str, size_pt: int, bold: bool | None = None) -> None:
-    from docx.shared import Pt
-
-    style.font.name = font_name
-    style.font.size = Pt(size_pt)
-    if bold is not None:
-        style.font.bold = bold
-    set_rfonts(style._element.get_or_add_rPr(), font_name)
-
+# ── Document-level setup ───────────────────────────────────────────────────────
 
 def configure_document(document: Any, doc_key: str) -> None:
     from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -148,7 +113,7 @@ def add_title(document: Any, title: str, doc_key: str) -> None:
     set_run_font(run, font, 26)
 
 
-def add_manual_toc(document: Any, title: str, entries: list[tuple[int, str]] | list[str]) -> None:
+def add_manual_toc(document: Any, title: str, entries: list) -> None:
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shared import Pt
 
@@ -172,6 +137,8 @@ def add_manual_toc(document: Any, title: str, entries: list[tuple[int, str]] | l
         run = paragraph.add_run(f"{prefix}{text}")
         set_run_font(run, EXAM_BODY_FONT, 14)
 
+
+# ── TOC collection ─────────────────────────────────────────────────────────────
 
 def exam_toc_level(text: str) -> int | None:
     if re.match(r"^20\d{2}年?.{0,50}笔试真题", text):
@@ -213,6 +180,8 @@ def collect_hot_toc(markdown: str, title: str) -> list[str]:
     return entries
 
 
+# ── Paragraph / heading writers ────────────────────────────────────────────────
+
 def add_exam_paragraph(document: Any, text: str, *, bold: bool = False, size: int = 14) -> None:
     from docx.shared import Pt
 
@@ -225,7 +194,7 @@ def add_exam_paragraph(document: Any, text: str, *, bold: bool = False, size: in
         if text.startswith(label):
             label_run = paragraph.add_run(label)
             set_run_font(label_run, EXAM_BODY_FONT, size, True)
-            rest = text[len(label) :]
+            rest = text[len(label):]
             if rest:
                 rest_run = paragraph.add_run(rest)
                 set_run_font(rest_run, EXAM_BODY_FONT, size)
@@ -265,6 +234,8 @@ def add_hot_heading(document: Any, text: str) -> None:
     run = paragraph.add_run(text)
     set_run_font(run, HOT_BODY_FONT, 16, True)
 
+
+# ── Document renderers ─────────────────────────────────────────────────────────
 
 def render_exam(markdown: str, output_path: Path, title: str) -> None:
     from docx import Document
@@ -322,15 +293,30 @@ def render_hot(markdown: str, output_path: Path, title: str) -> None:
     document.save(str(output_path))
 
 
-def render_batch(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
-    output_dir = root / manifest["output_dir"]
-    for task in manifest.get("tasks", []):
-        for doc_key, suffix in (("exam_analysis", EXAM_SUFFIX), ("hot_topics", HOT_SUFFIX)):
-            draft_path = root / task["drafts"][doc_key]
-            if not draft_path.exists() or not draft_path.read_text(encoding="utf-8").strip():
-                print(f"跳过：缺少草稿 {draft_path}")
-                continue
-            output_path = output_dir / output_name(task, suffix)
+# ── Per-task renderer (error-collecting, idempotent) ──────────────────────────
+
+def _render_task(root: Path, output_dir: Path, task: dict[str, Any]) -> list[str]:
+    """Render both documents for one task. Returns list of error messages (empty = success)."""
+    errors: list[str] = []
+    for doc_key, suffix in (("exam_analysis", EXAM_SUFFIX), ("hot_topics", HOT_SUFFIX)):
+        draft_path = root / task["drafts"][doc_key]
+        if not draft_path.exists() or not draft_path.read_text(encoding="utf-8").strip():
+            errors.append(f"缺少草稿：{draft_path}")
+            continue
+
+        output_path = output_dir / output_name(task, suffix)
+
+        # Skip already-rendered outputs (idempotent re-runs)
+        if output_path.exists():
+            task["outputs"][doc_key] = output_path.relative_to(root).as_posix()
+            name = output_path.name
+            _echo(
+                f"  跳过（已存在）：{name}",
+                f"  [dim]跳过（已存在）：{escape(name)}[/dim]",
+            )
+            continue
+
+        try:
             markdown = draft_path.read_text(encoding="utf-8")
             title = document_title(task, doc_key)
             if doc_key == "exam_analysis":
@@ -338,14 +324,62 @@ def render_batch(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
             else:
                 render_hot(markdown, output_path, title)
             task["outputs"][doc_key] = output_path.relative_to(root).as_posix()
-            print(f"生成：{output_path}")
+            name = output_path.name
+            _echo(f"  ✓ {name}", f"  [green]✓[/green] {escape(name)}")
+        except Exception as exc:
+            school = task.get("school_name", "?")
+            errors.append(f"{doc_key} ({school}): {exc}")
 
+    return errors
+
+
+# ── Batch coordinator ──────────────────────────────────────────────────────────
+
+def render_batch(root: Path, manifest: dict[str, Any]) -> int:
+    """Render all tasks. Returns 0 on full success, 1 if any task had errors."""
+    output_dir = root / manifest["output_dir"]
+    tasks = manifest.get("tasks", [])
+    all_errors: list[str] = []
+
+    if _RICH:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TextColumn("{task.completed}/{task.total}"),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            job = progress.add_task("渲染 Word 文档", total=len(tasks))
+            for task in tasks:
+                school = task.get("school_name", "?")
+                progress.update(job, description=f"渲染：{escape(school)}")
+                errors = _render_task(root, output_dir, task)
+                all_errors.extend(errors)
+                progress.advance(job)
+    else:
+        for i, task in enumerate(tasks, 1):
+            school = task.get("school_name", "?")
+            print(f"[{i}/{len(tasks)}] {school}")
+            errors = _render_task(root, output_dir, task)
+            all_errors.extend(errors)
+
+    # Persist updated output paths back into manifest
     latest = root / "batch_work" / "latest_manifest.json"
     batch_manifest = root / manifest["work_dir"] / "manifest.json"
     text = json.dumps(manifest, ensure_ascii=False, indent=2)
     latest.write_text(text + "\n", encoding="utf-8")
     batch_manifest.write_text(text + "\n", encoding="utf-8")
-    return manifest
+
+    if all_errors:
+        _echo(
+            "\n警告：部分任务存在问题：",
+            "\n[bold yellow]警告：部分任务存在问题：[/bold yellow]",
+        )
+        for err in all_errors:
+            _echo(f"  ✗ {err}", f"  [red]✗[/red] {escape(err)}")
+        return 1
+    return 0
 
 
 def main() -> int:
@@ -355,9 +389,18 @@ def main() -> int:
 
     root = project_root()
     manifest = load_manifest(root, args.manifest)
-    render_batch(root, manifest)
-    print(f"Word 渲染完成：{root / manifest['output_dir']}")
-    return 0
+
+    _echo(
+        f"批次：{manifest['batch_id']}",
+        f"[bold]批次：{escape(manifest['batch_id'])}[/bold]",
+    )
+    exit_code = render_batch(root, manifest)
+    out_dir = str(root / manifest["output_dir"])
+    _echo(
+        f"\nWord 渲染完成：{out_dir}",
+        f"\n[bold green]Word 渲染完成：[/bold green]{escape(out_dir)}",
+    )
+    return exit_code
 
 
 if __name__ == "__main__":

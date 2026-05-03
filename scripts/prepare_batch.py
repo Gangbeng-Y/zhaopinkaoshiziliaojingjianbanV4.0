@@ -4,22 +4,12 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
-
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
-YEAR_PATTERN = re.compile(r"(20\d{2})")
-
-
-def project_root() -> Path:
-    return Path(__file__).resolve().parents[1]
-
-
-def safe_filename(value: str) -> str:
-    value = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", value).strip()
-    value = re.sub(r"\s+", "", value)
-    return value or "未命名学校"
+sys.path.insert(0, str(Path(__file__).parent))
+from _common import IMAGE_EXTENSIONS, YEAR_PATTERN, project_root, safe_filename
 
 
 def fallback_school_from_stem(stem: str) -> str:
@@ -62,7 +52,9 @@ def build_manifest(root: Path, limit: int | None = None) -> dict:
     tasks = []
     for image in discover_images(root, limit):
         sha256 = file_sha256(image)
-        image_id = hashlib.sha256(f"{relative(root, image)}:{sha256}".encode("utf-8")).hexdigest()[:12]
+        image_id = hashlib.sha256(
+            f"{relative(root, image)}:{sha256}".encode("utf-8")
+        ).hexdigest()[:12]
         draft_dir = work_dir / "drafts" / image_id
         draft_dir.mkdir(parents=True, exist_ok=True)
         year_match = YEAR_PATTERN.search(image.stem)
@@ -82,10 +74,7 @@ def build_manifest(root: Path, limit: int | None = None) -> dict:
                     "exam_analysis": relative(root, draft_dir / "exam_analysis.md"),
                     "hot_topics": relative(root, draft_dir / "hot_topics.md"),
                 },
-                "outputs": {
-                    "exam_analysis": "",
-                    "hot_topics": "",
-                },
+                "outputs": {"exam_analysis": "", "hot_topics": ""},
             }
         )
 
